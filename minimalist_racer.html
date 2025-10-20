@@ -1,0 +1,228 @@
+<!DOCTYPE html>
+<html lang="zh-Hant">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>極簡賽車</title>
+    <style>
+        body {
+            margin: 0;
+            background-color: #111; /* 深色背景 */
+            display: flex;
+            justify-content: center;
+            align-items: center;
+            height: 100vh;
+            overflow: hidden;
+        }
+        canvas {
+            border: 1px solid #333; /* 畫布邊框 */
+            background-color: #222; /* 賽場背景色 */
+        }
+    </style>
+</head>
+<body>
+    <canvas id="gameCanvas" width="800" height="600"></canvas>
+
+    <script>
+        const canvas = document.getElementById('gameCanvas');
+        const ctx = canvas.getContext('2d');
+
+        // 遊戲狀態管理
+        let gameState = 'waiting'; // waiting, racing
+
+        // 通用賽車參數
+        const carProto = {
+            width: 15,
+            height: 25,
+            angle: Math.PI, // 初始全部朝下
+            speed: 0,
+            maxSpeed: 5,
+            acceleration: 0.2,
+            friction: 0.05,
+            turnSpeed: 0.05
+        };
+
+        // 玩家賽車 (繼承自carProto)
+        const player = {
+            ...carProto,
+            x: 400,
+            y: 120, // 玩家在最前面
+            color: '#333', // 玩家是黑色
+            isPlayer: true
+        };
+
+        // AI 賽車
+        const aiCars = [
+            {
+                ...carProto,
+                x: 360,
+                y: 120,
+                color: '#005eff', // 藍色
+                ai: { trackOffset: -25, speed: 0.008 + Math.random() * 0.002 }
+            },
+            {
+                ...carProto,
+                x: 440,
+                y: 120,
+                color: '#34a853', // 綠色
+                ai: { trackOffset: 25, speed: 0.008 + Math.random() * 0.002 }
+            }
+        ];
+
+        const keys = { ArrowUp: false, ArrowDown: false, ArrowLeft: false, ArrowRight: false };
+        const track = { x: canvas.width / 2, y: canvas.height / 2, radiusX: 300, radiusY: 200, lineWidth: 80 };
+
+        // --- 事件監聽 --- 
+        window.addEventListener('keydown', (e) => {
+            if (e.key in keys) keys[e.key] = true;
+            if (e.key === 'Enter' && gameState === 'waiting') {
+                gameState = 'racing';
+            }
+        });
+        window.addEventListener('keyup', (e) => {
+            if (e.key in keys) keys[e.key] = false;
+        });
+
+        // --- 主循環 ---
+        function gameLoop() {
+            update();
+            draw();
+            requestAnimationFrame(gameLoop);
+        }
+
+        // --- 更新邏輯 ---
+        function update() {
+            if (gameState !== 'racing') return;
+            updatePlayer();
+            updateAiCars();
+        }
+
+        function updatePlayer() {
+            if (keys.ArrowUp) player.speed += player.acceleration;
+            else if (keys.ArrowDown) player.speed -= player.acceleration;
+            else {
+                if (player.speed > 0) player.speed -= player.friction;
+                else if (player.speed < 0) player.speed += player.friction;
+                if (Math.abs(player.speed) < player.friction) player.speed = 0;
+            }
+
+            if (player.speed > player.maxSpeed) player.speed = player.maxSpeed;
+            if (player.speed < -player.maxSpeed / 2) player.speed = -player.maxSpeed / 2;
+
+            if (keys.ArrowLeft) player.angle -= player.turnSpeed;
+            if (keys.ArrowRight) player.angle += player.turnSpeed;
+
+            player.x += player.speed * Math.sin(player.angle);
+            player.y -= player.speed * Math.cos(player.angle);
+            
+            handleTrackCollision(player);
+        }
+
+        function updateAiCars() {
+            let playerAngleOnTrack = Math.atan2(player.y - track.y, player.x - track.x);
+
+            aiCars.forEach((car, index) => {
+                // 找出AI車在橢圓上的目標角度
+                let targetAngle = playerAngleOnTrack + (index + 1) * 0.5; // 簡單地分散AI車
+
+                const targetX = track.x + (track.radiusX + car.ai.trackOffset) * Math.cos(targetAngle);
+                const targetY = track.y + (track.radiusY + car.ai.trackOffset) * Math.sin(targetAngle);
+
+                // 讓AI車朝目標點移動
+                const angleToTarget = Math.atan2(targetY - car.y, targetX - car.x);
+                car.angle = angleToTarget + Math.PI / 2;
+                car.speed = car.ai.speed * 300; // 將抽象速度轉換為像素速度
+
+                car.x += car.speed * Math.sin(car.angle);
+                car.y -= car.speed * Math.cos(car.angle);
+                handleTrackCollision(car);
+            });
+        }
+
+        function handleTrackCollision(car) {
+            const dx = car.x - track.x;
+            const dy = car.y - track.y;
+            const normalizedValue = (dx * dx) / (track.radiusX * track.radiusX) + (dy * dy) / (track.radiusY * track.radiusY);
+            const normalizedTrackWidth = track.lineWidth / track.radiusX;
+            
+            const innerEdge = Math.pow(1 - normalizedTrackWidth / 2, 2);
+            const outerEdge = Math.pow(1 + normalizedTrackWidth / 2, 2);
+
+            if (normalizedValue > outerEdge || normalizedValue < innerEdge) {
+                car.speed *= -0.5; // 撞到護欄後反彈
+
+                // 將車子推回賽道內，避免卡住
+                const angleFromCenter = Math.atan2(dy, dx);
+                const pushbackRadiusX = track.radiusX;
+                const pushbackRadiusY = track.radiusY;
+                
+                if (normalizedValue > outerEdge) {
+                     car.x = track.x + Math.cos(angleFromCenter) * (pushbackRadiusX + track.lineWidth / 2 - car.width);
+                     car.y = track.y + Math.sin(angleFromCenter) * (pushbackRadiusY + track.lineWidth / 2 - car.width);
+                } else {
+                     car.x = track.x + Math.cos(angleFromCenter) * (pushbackRadiusX - track.lineWidth / 2 + car.width);
+                     car.y = track.y + Math.sin(angleFromCenter) * (pushbackRadiusY - track.lineWidth / 2 + car.width);
+                }
+            }
+        }
+
+        // --- 繪製邏輯 ---
+        function draw() {
+            ctx.fillStyle = '#222';
+            ctx.fillRect(0, 0, canvas.width, canvas.height);
+
+            drawTrack();
+            aiCars.forEach(drawCar);
+            drawCar(player); // 繪製玩家的車，確保在最上層
+
+            if (gameState === 'waiting') {
+                drawStartMessage();
+            }
+        }
+
+        function drawTrack() {
+            ctx.strokeStyle = '#444';
+            ctx.lineWidth = track.lineWidth;
+            ctx.beginPath();
+            ctx.ellipse(track.x, track.y, track.radiusX, track.radiusY, 0, 0, 2 * Math.PI);
+            ctx.stroke();
+
+            ctx.strokeStyle = 'white';
+            ctx.lineWidth = 5;
+            ctx.beginPath();
+            ctx.moveTo(track.x - track.lineWidth / 2, track.y - track.radiusY);
+            ctx.lineTo(track.x + track.lineWidth / 2, track.y - track.radiusY);
+            ctx.stroke();
+        }
+
+        function drawCar(car) {
+            ctx.save();
+            ctx.translate(car.x, car.y);
+            ctx.rotate(car.angle);
+
+            ctx.fillStyle = car.color;
+            ctx.fillRect(-car.width / 2, -car.height / 2, car.width, car.height);
+
+            if (car.isPlayer) {
+                ctx.fillStyle = '#aef';
+                ctx.fillRect(-car.width / 2 + 2, -car.height / 2, car.width - 4, car.height / 5);
+            } else {
+                ctx.fillStyle = '#ddd';
+                ctx.fillRect(-car.width / 2 + 2, -car.height / 2 + 2, car.width - 4, car.height / 4);
+            }
+            ctx.restore();
+        }
+
+        function drawStartMessage() {
+            ctx.fillStyle = 'rgba(0, 0, 0, 0.5)';
+            ctx.fillRect(0, 0, canvas.width, canvas.height);
+            ctx.fillStyle = 'white';
+            ctx.font = 'bold 40px sans-serif';
+            ctx.textAlign = 'center';
+            ctx.fillText('按下 Enter 鍵開始比賽', canvas.width / 2, canvas.height / 2);
+        }
+
+        gameLoop();
+    </script>
+</body>
+</html>
